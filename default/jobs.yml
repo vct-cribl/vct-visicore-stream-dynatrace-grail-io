@@ -1,0 +1,118 @@
+# Each DQL query is one item in the list under manualDiscoverResult. An item has these keys:
+#   id     The end of the datatype, and the name under which Cribl remembers the last run.
+#   time   The field with the time of a record.
+#   query  The DQL query, without a time range, sort or limit. The Collector adds them.
+vct_in_dynatrace_grail_query:
+  type: collection
+  description: Runs each DQL query over the time since its last run.
+  ttl: 4h
+  ignoreGroupJobsLimit: false
+  removeFields: []
+  resumeOnBoot: true
+  workerAffinity: false
+  schedule:
+    enabled: false
+    cronSchedule: "*/5 * * * *"
+    maxConcurrentRuns: 1
+    # A missed run is not replayed: the next one starts from the saved state and covers the gap. Replayed runs
+    # start so close together that the second can read the state before the first has saved it.
+    skippable: true
+    resumeMissed: false
+    run:
+      mode: run
+      timeRangeType: relative
+      # Whole minutes, 5 minutes behind the clock, so that late points have time to arrive.
+      earliest: -10m@m
+      latest: -5m@m
+      expression: "true"
+      logLevel: info
+      jobTimeout: 5m
+      minTaskSize: 1MB
+      maxTaskSize: 10MB
+      rescheduleDroppedTasks: true
+      maxTaskReschedule: 1
+      stateTracking:
+        enabled: true
+        # The window ends at latest. Two exceptions: a query that did not finish leaves it where it was, and a result
+        # that is full ends it at the last record. The Pipeline drops what lies on or after that end.
+        stateUpdateExpression: >-
+          ({id: __collectible.id,
+          windowStart: Math.max((state[__collectible.id] || {}).windowEnd || __collectible.earliest,
+          __collectible.latest - C.vars.vct_dynatrace_max_catchup_seconds),
+          windowEnd: JSON.parse(_raw).state !== 'SUCCEEDED' ? 0 :
+          JSON.parse(_raw).result.records.length < C.vars.vct_dynatrace_max_records ? __collectible.latest :
+          Date.parse(JSON.parse(_raw).result.records.slice(-1)[0][__collectible.time]) / 1000})
+        # The later window end always wins, so replaying an old window never moves state back.
+        stateMergeExpression: >-
+          Object.assign({}, prevState, {[newState.id]:
+          ((prevState[newState.id] || {}).windowEnd || 0) > newState.windowEnd ? prevState[newState.id] : newState})
+  collector:
+    type: rest
+    destructive: false
+    encoding: utf8
+    conf:
+      discovery:
+        discoverType: json
+        discoverDataField: items
+        manualDiscoverResult: >-
+          {"items":[
+          {"id":"logs","time":"timestamp","query":"fetch logs"},
+          {"id":"bizevents","time":"timestamp","query":"fetch bizevents"},
+          {"id":"spans","time":"start_time","query":"fetch spans"},
+          {"id":"audit","time":"timestamp","query":"fetch dt.system.events | filter event.kind == \"AUDIT_EVENT\""}
+          ]}
+      collectMethod: post_with_body
+      collectUrl: "`${C.vars.vct_dynatrace_url}/query:execute`"
+      # The query waits up to 60 seconds for its result. After that, Dynatrace cancels it.
+      collectBody: >-
+        JSON.stringify({
+        query: `${query} | sort ${time} asc | limit ${C.vars.vct_dynatrace_max_records}`,
+        defaultTimeframeStart: new Date(Math.round(1000 * Math.max((state['' + id] || {}).windowEnd || earliest,
+        latest - C.vars.vct_dynatrace_max_catchup_seconds))).toISOString(),
+        defaultTimeframeEnd: new Date(latest * 1000).toISOString(),
+        maxResultRecords: +C.vars.vct_dynatrace_max_records,
+        defaultScanLimitGbytes: -1,
+        includeTypes: false,
+        requestTimeoutMilliseconds: 60000,
+        pollingPromiseSeconds: 0})
+      collectRequestParams: []
+      collectRequestHeaders:
+        - name: Authorization
+          value: "`Bearer ${C.vars.vct_dynatrace_token}`"
+        - name: Content-Type
+          value: "'application/json'"
+      pagination:
+        type: none
+      authentication: none
+      timeout: 90
+      # The breaker sets _time to now. The Pipeline applies the exact window instead.
+      disableTimeFilter: true
+      decodeUrl: true
+      rejectUnauthorized: true
+      captureHeaders: false
+      stopOnEmptyResults: false
+      safeHeaders: []
+      retryRules:
+        type: backoff
+        interval: 1000
+        limit: 2
+        multiplier: 2
+        maxIntervalMs: 20000
+        codes: [429, 503]
+        enableHeader: true
+        retryHeaderName: retry-after
+        retryConnectTimeout: true
+        retryConnectReset: true
+  input:
+    type: collection
+    # Longer than the request timeout. Otherwise a result that stalls is cut in two, and part of it is lost.
+    staleChannelFlushMs: 120000
+    sendToRoutes: true
+    preprocess:
+      disabled: true
+    throttleRatePerSec: "0"
+    breakerRulesets:
+      - vct_dynatrace_grail
+    metadata:
+      - name: datatype
+        value: C.vars.vct_datatype_dynatrace_grail
