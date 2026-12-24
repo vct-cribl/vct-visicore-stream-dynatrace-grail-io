@@ -1,0 +1,5 @@
+vct_dynatrace_grail:
+  id: vct_dynatrace_grail
+  sampleName: vct_dynatrace_grail.json
+  description: One query result each of logs, business events, spans and audit events.
+  numEvents: 4

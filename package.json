@@ -1,0 +1,21 @@
+{
+  "name": "vct-visicore-stream-dynatrace-grail-io",
+  "version": "0.1.0",
+  "minLogStreamVersion": "4.21.0",
+  "author": "VisiCore Tech - CriblPacks@VisiCoreTech.com",
+  "description": "Collects logs, spans, business events and audit events from Dynatrace Grail with DQL queries.",
+  "displayName": "VisiCore - Dynatrace Grail",
+  "tags": {
+    "streamtags": [
+      "vct",
+      "dynatrace"
+    ],
+    "dataType": [
+      "events"
+    ],
+    "useCase": [
+      "routing"
+    ]
+  },
+  "exports": []
+}

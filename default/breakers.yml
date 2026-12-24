@@ -1,0 +1,20 @@
+# One event per query result. The Pipeline splits it. An empty result still makes an event, and only an event can move
+# the state.
+vct_dynatrace_grail:
+  lib: custom
+  description: One event per query result.
+  minRawLength: 256
+  rules:
+    - name: result
+      condition: "true"
+      # A pattern that never matches. Type json would cut the result at every line break.
+      type: regex
+      eventBreakerRegex: /(?!)/
+      timestampAnchorRegex: /^/
+      timestamp:
+        type: current
+        length: 150
+      timestampTimezone: utc
+      maxEventBytes: 134217728
+      disabled: false
+      parserEnabled: false

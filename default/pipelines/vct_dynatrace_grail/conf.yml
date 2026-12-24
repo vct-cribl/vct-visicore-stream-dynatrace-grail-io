@@ -1,0 +1,50 @@
+output: default
+streamtags: []
+groups: {}
+asyncFuncTimeout: 1000
+description: Splits a result into records and keeps those inside the run's window.
+functions:
+  - id: eval
+    description: Moves the records to a field of their own and removes the rest, so Unroll copies little.
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - name: _item
+          value: (JSON.parse(_raw).result || {}).records || []
+        - name: datatype
+          value: "`${datatype}:${__collectible.id}`"
+      remove: [_raw, host, source, cribl_breaker]
+  - id: unroll
+    description: One event per record.
+    filter: "true"
+    disabled: false
+    conf:
+      srcExpr: _item
+      dstField: _item
+  - id: eval
+    description: Reads the time. The record becomes the event.
+    filter: "true"
+    disabled: false
+    conf:
+      add:
+        - name: _time
+          value: Date.parse(_item[__collectible.time]) / 1000
+        - name: _raw
+          value: JSON.stringify(_item)
+      remove: [_item]
+  - id: drop
+    description: Drops what lies outside the window, so that no record is sent by two runs.
+    filter: "!(_time >= __collectible.resolvedState.windowStart && _time < __collectible.resolvedState.windowEnd)"
+    disabled: false
+    conf: {}
+  - id: eval
+    description: Sets sourcetype and index for Splunk. Off unless vct_enable_splunk_fields is true.
+    filter: C.vars.vct_enable_splunk_fields
+    disabled: false
+    conf:
+      add:
+        - name: sourcetype
+          value: datatype
+        - name: index
+          value: C.vars.vct_index_dynatrace_grail
